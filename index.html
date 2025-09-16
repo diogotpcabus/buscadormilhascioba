@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cibas das Milhagens – Completo (Single File)</title>
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 UMD + Babel (para JSX no navegador) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-gray-50">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    // ======= Utils =======
+    const ptBR = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+    const monthNames = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+    const todayISO = () => new Date().toISOString().slice(0,10);
+    const addDaysISO = (iso, days) => { const d = new Date(iso); d.setDate(d.getDate()+days); return d.toISOString().slice(0,10); };
+    function getNext12Months(){ const base=new Date(); base.setDate(1); return Array.from({length:12},(_,i)=>{ const d=new Date(base); d.setMonth(base.getMonth()+i); return { value:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`, label:`${monthNames[d.getMonth()]} ${d.getFullYear()}` }; }); }
+    const minutesToHM = (m)=>{ const h=Math.floor(m/60); const min=m%60; return `${h}h ${String(min).padStart(2,'0')}m`; };
+    function formatDate(iso){ const d=new Date(iso); if(Number.isNaN(d.getTime())) return iso; return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`; }
+    const formatMiles=(n)=>`${Number(n).toLocaleString('pt-BR')} mi`;
+    const monthLabel=(yyyyMM)=>{ const [y,m]=yyyyMM.split('-').map(Number); return `${monthNames[m-1]} ${y}`; }
+
+    // ======= Data =======
+    const AIRPORTS=[{code:'REC',city:'Recife',country:'BR'},{code:'GRU',city:'São Paulo',country:'BR'},{code:'GIG',city:'Rio de Janeiro',country:'BR'},{code:'BSB',city:'Brasília',country:'BR'},{code:'SSA',city:'Salvador',country:'BR'},{code:'FOR',city:'Fortaleza',country:'BR'},{code:'POA',city:'Porto Alegre',country:'BR'},{code:'BEL',city:'Belém',country:'BR'},{code:'MIA',city:'Miami',country:'US'},{code:'MCO',city:'Orlando',country:'US'},{code:'JFK',city:'Nova Iorque',country:'US'},{code:'CDG',city:'Paris',country:'FR'},{code:'LIS',city:'Lisboa',country:'PT'},{code:'MAD',city:'Madri',country:'ES'},{code:'EZE',city:'Buenos Aires',country:'AR'}];
+    const AIRLINES={ LA:{name:'LATAM',logo:'https://upload.wikimedia.org/wikipedia/commons/1/17/Latam_Logo.svg'}, AD:{name:'AZUL',logo:'https://upload.wikimedia.org/wikipedia/commons/6/6b/Azul_Brazilian_Airlines_logo.svg'}, G3:{name:'GOL',logo:'https://upload.wikimedia.org/wikipedia/commons/0/06/Gol_Transportes_Aéreos_logo.svg'}, TP:{name:'TAP',logo:'https://upload.wikimedia.org/wikipedia/commons/f/f2/TAP_Air_Portugal_logo.svg'}, AF:{name:'Air France',logo:'https://upload.wikimedia.org/wikipedia/commons/7/7b/Air_France_Logo.svg'} };
+    const POPULAR_ROUTES_BY_ORIGIN={ REC:["GRU","GIG","BSB","SSA","FOR","POA","BEL","MIA","MCO","LIS","CDG","EZE"] };
+    const isInternational=(o,d)=>{ const O=AIRPORTS.find(a=>a.code===o), D=AIRPORTS.find(a=>a.code===d); return !O||!D?false:O.country!==D.country; };
+
+    // ======= Deeplink =======
+    function deeplinkBuilder(code, p){
+      const enc=encodeURIComponent, ymd=(x)=>x;
+      const { origin,destination,departDate,returnDate,adults,children,infants,cabin,tripType }=p;
+      switch(code){
+        case 'LA':{ const base='https://www.latam.com/pt_br/apps/personas/booking'; const trip=tripType==='roundtrip'?'RT':'OW'; return `${base}?origin=${enc(origin)}&destination=${enc(destination)}&trip=${trip}&departure=${ymd(departDate)}${trip==='RT'&&returnDate?`&return=${ymd(returnDate)}`:''}&adults=${adults}&children=${children}&infants=${infants}&cabin=${cabin==='business'?'BUSINESS':'ECONOMY'}`; }
+        case 'AD':{ const base='https://www.voeazul.com.br/booking'; const trip=tripType==='roundtrip'?'RT':'OW'; return `${base}?from=${enc(origin)}&to=${enc(destination)}&dep=${ymd(departDate)}${trip==='RT'&&returnDate?`&ret=${ymd(returnDate)}`:''}&adt=${adults}&chd=${children}&inf=${infants}&cabin=${cabin==='business'?'C':'Y'}`; }
+        case 'G3':{ const base='https://www.voegol.com.br/checkout/novo'; return `${base}?from=${enc(origin)}&to=${enc(destination)}&date1=${ymd(departDate)}${returnDate?`&date2=${ymd(returnDate)}`:''}&adt=${adults}&chd=${children}&inf=${infants}&cabin=${cabin==='business'?'J':'Y'}`; }
+        case 'TP':{ const base='https://www.flytap.com/pt-br/buscar'; return `${base}?from=${enc(origin)}&to=${enc(destination)}&departureDate=${ymd(departDate)}${returnDate?`&returnDate=${ymd(returnDate)}`:''}&adults=${adults}&children=${children}&infants=${infants}&cabin=${cabin==='business'?'business':'economy'}`; }
+        case 'AF':{ const base='https://wwws.airfrance.com.br/search'; return `${base}?origin=${enc(origin)}&destination=${enc(destination)}&outboundDate=${ymd(departDate)}${returnDate?`&inboundDate=${ymd(returnDate)}`:''}&adults=${adults}&children=${children}&infants=${infants}&cabin=${cabin==='business'?'BUSINESS':'ECONOMY'}`; }
+        default: return `https://www.google.com/travel/flights?q=${enc(`${origin} to ${destination} ${departDate}${returnDate?` return ${returnDate}`:''}`)}`;
+      }
+    }
+
+    // ======= Mock Search =======
+    function mulberry32(a){ return function(){ let t=a+=0x6D2B79F5; t=Math.imul(t^t>>>15,t|1); t^=t+Math.imul(t^t>>>7,t|61); return ((t^t>>>14)>>>0)/4294967296; } }
+    function mockSearch({ origin, monthYYYYMM, dateFrom, dateTo, pax, cabin, nonStop, tripType, page, pageSize }){
+      const seed=(origin+(monthYYYYMM||'')+(dateFrom||'')+(dateTo||'')+JSON.stringify(pax)+(cabin||'')+(nonStop?'1':'0')).length;
+      const rng=mulberry32(seed);
+      const destinations=(POPULAR_ROUTES_BY_ORIGIN[origin]||["GRU","GIG","BSB","SSA"]).slice();
+      const total=Math.max(14,destinations.length*3); const start=page*pageSize; const end=Math.min(start+pageSize,total);
+      const rows=[]; for(let i=start;i<end;i++){ const dest=destinations[i%destinations.length]; const codes=Object.keys(AIRLINES); const airlineCode=codes[Math.floor(rng()*codes.length)]; const airline=AIRLINES[airlineCode].name;
+        const baseDepart=dateFrom || (monthYYYYMM ? `${monthYYYYMM}-`+String(5+Math.floor(rng()*20)).padStart(2,'0') : todayISO());
+        const rt=tripType==='roundtrip'; const departDate=baseDepart; const returnDate=rt ? (dateTo || addDaysISO(departDate,7+Math.floor(rng()*7))) : null;
+        const nonstop=nonStop?0:(rng()<0.6?0:(rng()<0.5?1:2));
+        const duration=60*(1+(isInternational(origin,dest)?3+Math.floor(rng()*6):1+Math.floor(rng()*3))) + nonstop*45;
+        const baseMiles=isInternational(origin,dest)?25000+Math.floor(rng()*35000):6000+Math.floor(rng()*14000);
+        const cabinFactor=cabin==='business'?1.8:cabin==='premium'?1.3:cabin==='first'?2.4:1;
+        const milesPerPax=Math.round(baseMiles*cabinFactor/(nonstop?1:0.9));
+        const taxesPerPaxBRL=parseFloat((isInternational(origin,dest)?420+rng()*390:89+rng()*140).toFixed(2));
+        const totalPax=pax.adults+pax.children+pax.infants; const totalMiles=milesPerPax*Math.max(1,totalPax); const totalTaxesBRL=parseFloat((taxesPerPaxBRL*Math.max(1,totalPax)).toFixed(2));
+        const isBestOfMonth=Boolean(monthYYYYMM)&&rng()<0.2;
+        rows.push({ airline,airlineCode,logoUrl:AIRLINES[airlineCode].logo, origin, destination:dest, originCity:AIRPORTS.find(a=>a.code===origin)?.city||origin, destinationCity:AIRPORTS.find(a=>a.code===dest)?.city||dest, tripType, departDate, returnDate, cabin:(cabin||'economy'), stops:nonstop, durationMinutes:duration, milesPerPax, taxesPerPaxBRL, pax:{...pax}, totalMiles, totalTaxesBRL, baggage: rng()<0.5?'1x23kg':'Somente item pessoal', rules: rng()<0.5?'Tarifa promocional, pode não permitir reembolso.':'Remarcação com multa; franquia pode variar.', isBestOfMonth, deepLink:'' });
+      }
+      rows.sort((a,b)=>a.totalMiles-b.totalMiles);
+      return new Promise(res=>setTimeout(()=>res({ total, items:rows }), 400+Math.floor(rng()*400)));
+    }
+
+    // ======= Small UI Helpers =======
+    const Label=({htmlFor,children,className=''})=> <label htmlFor={htmlFor} className={`text-sm font-medium text-gray-700 ${className}`}>{children}</label>;
+    const NumberInput=({id,value,onChange,min=0})=> <input id={id} type="number" min={min} value={value} onChange={(e)=>onChange(Math.max(min,parseInt(e.target.value||'0',10)))} className="w-20 rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>;
+    const Toggle=({id,checked,onChange,label})=> (
+      <button id={id} aria-pressed={checked} onClick={()=>onChange(!checked)} className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm ${checked?'bg-indigo-600 text-white border-indigo-600':'bg-white text-gray-700'}`}>
+        <span className={`inline-block h-4 w-7 rounded-full border ${checked?'bg-white':'bg-gray-200'}`}></span>
+        {label}
+      </button>
+    );
+    const SortSelect=({value,onChange})=> (
+      <select value={value} onChange={(e)=>onChange(e.target.value)} className="rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <option value="miles">Menor milhagem</option>
+        <option value="taxes">Menor taxa</option>
+        <option value="duration">Menor duração</option>
+        <option value="stops">Menos conexões</option>
+      </select>
+    );
+    const SkeletonCard=()=> (
+      <div className="animate-pulse rounded-2xl border p-4 shadow-sm">
+        <div className="mb-3 h-4 w-24 rounded bg-gray-200"></div>
+        <div className="mb-2 h-6 w-3/4 rounded bg-gray-200"></div>
+        <div className="mb-2 h-4 w-1/2 rounded bg-gray-200"></div>
+        <div className="mt-3 flex gap-2">
+          <div className="h-8 w-24 rounded bg-gray-200"></div>
+          <div className="h-8 w-24 rounded bg-gray-200"></div>
+        </div>
+      </div>
+    );
+
+    function ResultCard({ item }){
+      const airline = AIRLINES[item.airlineCode]?.name || item.airline;
+      const nonStopLabel = item.stops===0? 'Direto' : `${item.stops} conexão(ões)`;
+      return (
+        <article className="relative rounded-2xl border p-4 shadow-sm hover:shadow-md focus-within:shadow-md">
+          {item.isBestOfMonth && (<div className="absolute right-3 top-3 rounded-full bg-amber-400 px-3 py-1 text-xs font-semibold text-black">Melhor do Mês</div>)}
+          <div className="mb-3 flex items-center gap-3">
+            {item.logoUrl ? (<img src={item.logoUrl} alt={airline} loading="lazy" className="h-6 max-w-[120px]"/>) : (<div className="h-6 w-24 rounded bg-gray-200"></div>)}
+            <span className="text-sm text-gray-600">{airline}</span>
+          </div>
+          <h3 className="text-lg font-semibold">{item.origin} <span aria-hidden>→</span> {item.destination} <span className="ml-2 text-sm font-normal text-gray-500">({item.originCity} → {item.destinationCity})</span></h3>
+          <p className="mt-1 text-sm text-gray-700">{formatDate(item.departDate)}{item.returnDate?` — ${formatDate(item.returnDate)}`:''} · {minutesToHM(item.durationMinutes)} · {nonStopLabel}</p>
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div><div className="text-xs text-gray-500">Milhas / pax</div><div className="text-base font-semibold">{formatMiles(item.milesPerPax)}</div></div>
+            <div><div className="text-xs text-gray-500">Taxas / pax (BRL)</div><div className="text-base font-semibold">{ptBR.format(item.taxesPerPaxBRL)}</div></div>
+            <div><div className="text-xs text-gray-500">Total milhas</div><div className="text-base font-semibold">{formatMiles(item.totalMiles)}</div></div>
+            <div><div className="text-xs text-gray-500">Total taxas (BRL)</div><div className="text-base font-semibold">{ptBR.format(item.totalTaxesBRL)}</div></div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+            <span className="rounded-full bg-gray-100 px-2 py-1">Cabine: {({premium:'Premium Economy',business:'Executiva',first:'Primeira'})[item.cabin]||'Econômica'}</span>
+            <span className="rounded-full bg-gray-100 px-2 py-1">Bagagem: {item.baggage}</span>
+            <span className="rounded-full bg-gray-100 px-2 py-1">{item.tripType==='roundtrip'?'Ida e volta':'Somente ida'}</span>
+          </div>
+          {item.rules && <p className="mt-2 text-xs text-gray-500">{item.rules}</p>}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <a href={item.deepLink} target="_blank" rel="noopener" className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">Resgatar/Comprar</a>
+            <span className="text-xs text-gray-500">Abre no site da companhia</span>
+          </div>
+        </article>
+      );
+    }
+
+    function SectionHeader({ title, count, sort, onSortChange }){
+      return (
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">{title} {typeof count==='number' && <span className="text-sm text-gray-500">({count})</span>}</h2>
+          <div className="flex items-center gap-2"><span className="text-sm text-gray-600">Ordenar:</span><SortSelect value={sort} onChange={onSortChange}/></div>
+        </div>
+      );
+    }
+
+    function EmptyState({ onClearDates }){
+      return (
+        <div className="rounded-2xl border p-5 text-center text-sm text-gray-600">
+          <p className="mb-2 font-medium">Não encontramos disponibilidade nessas datas.</p>
+          <p>Tente datas flexíveis, outro destino ou remova o filtro de voos diretos.</p>
+          <div className="mt-3"><button onClick={onClearDates} className="rounded-2xl border px-4 py-2 text-sm hover:bg-gray-50">Limpar datas</button></div>
+        </div>
+      );
+    }
+
+    // ===== Autocomplete de origem =====
+    function OriginAutocomplete({ value, onChange }){
+      const [open,setOpen]=useState(false); const [query,setQuery]=useState(value);
+      const items=useMemo(()=>{ const q=(query||'').toLowerCase(); return AIRPORTS.filter(a=>a.code.toLowerCase().includes(q)||a.city.toLowerCase().includes(q)); },[query]);
+      useEffect(()=>setQuery(value),[value]);
+      return (
+        <div className="relative">
+          <Label htmlFor="origin">Origem</Label>
+          <input id="origin" value={query} onChange={(e)=>{setQuery(e.target.value); setOpen(true);}} onFocus={()=>setOpen(true)} onBlur={()=>setTimeout(()=>setOpen(false),150)} aria-autocomplete="list" aria-expanded={open} placeholder="Ex.: Recife, REC" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+          {open && (
+            <ul role="listbox" className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-xl border bg-white shadow-lg">
+              {items.length===0 && <li className="p-2 text-sm text-gray-500">Nenhum resultado</li>}
+              {items.map(a=> (
+                <li key={a.code} role="option" tabIndex={0} onMouseDown={()=>{ onChange(a.code); setQuery(`${a.city} (${a.code})`); setOpen(false); }} onKeyDown={(e)=>{ if(e.key==='Enter'){ onChange(a.code); setQuery(`${a.city} (${a.code})`); setOpen(false);} }} className="cursor-pointer p-2 text-sm hover:bg-indigo-50">{a.city} ({a.code}) · {a.country}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    }
+
+    function App(){
+      const [origin,setOrigin]=useState('REC');
+      const [pax,setPax]=useState({adults:1,children:0,infants:0});
+      const [month,setMonth]=useState('');
+      const [dateFrom,setDateFrom]=useState('');
+      const [dateTo,setDateTo]=useState('');
+      const [cabin,setCabin]=useState('economy');
+      const [nonStop,setNonStop]=useState(false);
+      const [tripType,setTripType]=useState('roundtrip');
+      const [flightScope,setFlightScope]=useState('all');
+
+      const [sortNat,setSortNat]=useState('miles');
+      const [sortInt,setSortInt]=useState('miles');
+
+      const [loading,setLoading]=useState(false);
+      const [page,setPage]=useState(0);
+      const [pageSize]=useState(10);
+      const [results,setResults]=useState([]);
+      const [total,setTotal]=useState(0);
+
+      useEffect(()=>{ const h=setTimeout(()=>{ runSearch(true); },350); return ()=>clearTimeout(h); },[origin,month,dateFrom,dateTo,pax,cabin,nonStop,tripType]);
+
+      async function runSearch(reset=false){
+        setLoading(true);
+        const nextPage = reset?0:page;
+        const query={ origin, monthYYYYMM: month || new Date().toISOString().slice(0,7), dateFrom: dateFrom||undefined, dateTo: (tripType==='roundtrip'?(dateTo||undefined):undefined), pax, cabin, nonStop, tripType, page: nextPage, pageSize };
+        const res=await mockSearch(query);
+        const enriched = res.items.map(it=>({
+          ...it,
+          deepLink: deeplinkBuilder(it.airlineCode,{ origin:it.origin, destination:it.destination, departDate:it.departDate, returnDate:it.returnDate, adults:pax.adults, children:pax.children, infants:pax.infants, cabin, tripType })
+        }));
+        setTotal(res.total); setResults(reset?enriched:[...results,...enriched]); setPage(reset?1:page+1); setLoading(false);
+      }
+
+      const { nationals, internationals } = useMemo(()=>{
+        const nat=results.filter(r=>!isInternational(r.origin,r.destination));
+        const intl=results.filter(r=>isInternational(r.origin,r.destination));
+        const sorter=(key)=> (a,b)=> key==='taxes'?a.totalTaxesBRL-b.totalTaxesBRL: key==='duration'?a.durationMinutes-b.durationMinutes: key==='stops'?a.stops-b.stops: a.totalMiles-b.totalMiles;
+        nat.sort(sorter(sortNat)); intl.sort(sorter(sortInt)); return { nationals:nat, internationals:intl };
+      },[results,sortNat,sortInt]);
+
+      const bestOfMonth = useMemo(()=>{
+        const scopeFilter=(it)=> flightScope==='all' ? true : (flightScope==='international' ? isInternational(it.origin,it.destination) : !isInternational(it.origin,it.destination));
+        const pool=results.filter(scopeFilter); const sorted=[...pool].sort((a,b)=>a.milesPerPax-b.milesPerPax).slice(0,3);
+        const monthActive=month || new Date().toISOString().slice(0,7); return {monthActive,items:sorted};
+      },[results,month,flightScope]);
+
+      const totalPax = pax.adults+pax.children+pax.infants;
+      const dateError = tripType==='roundtrip' && dateFrom && dateTo && (new Date(dateTo) < new Date(dateFrom));
+
+      return (
+        <div className="mx-auto max-w-6xl px-3 py-6 text-gray-900">
+          <header className="mb-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 p-5 text-white shadow-sm">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h1 className="text-2xl font-extrabold tracking-tight">Cibas das Milhagens</h1>
+              <span className="text-sm opacity-90">Busque e resgate passagens com milhas – rápido e claro</span>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4">
+              <OriginAutocomplete value={origin} onChange={(c)=>setOrigin(c)} />
+              <div>
+                <Label htmlFor="tripType">Tipo de viagem</Label>
+                <div className="mt-1 flex gap-2">
+                  <button onClick={()=>setTripType('oneway')} className={`rounded-xl px-3 py-2 text-sm ${tripType==='oneway'?'bg-white text-indigo-700':'bg-indigo-500 text-white'}`}>Somente ida</button>
+                  <button onClick={()=>setTripType('roundtrip')} className={`rounded-xl px-3 py-2 text-sm ${tripType==='roundtrip'?'bg-white text-indigo-700':'bg-indigo-500 text-white'}`}>Ida e volta</button>
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="month">Mês de partida (até 12 meses)</Label>
+                <select id="month" value={month} onChange={(e)=>setMonth(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="">— Selecionar mês —</option>
+                  {getNext12Months().map(m=> <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </div>
+              <div>
+                <Label>Tipo de voo</Label>
+                <div className="mt-1 flex gap-2">
+                  <button onClick={()=>setFlightScope('all')} className={`rounded-xl px-3 py-2 text-sm ${flightScope==='all'?'bg-white text-indigo-700':'bg-indigo-500 text-white'}`}>Todos</button>
+                  <button onClick={()=>setFlightScope('national')} className={`rounded-xl px-3 py-2 text-sm ${flightScope==='national'?'bg-white text-indigo-700':'bg-indigo-500 text-white'}`}>Nacionais</button>
+                  <button onClick={()=>setFlightScope('international')} className={`rounded-xl px-3 py-2 text-sm ${flightScope==='international'?'bg-white text-indigo-700':'bg-indigo-500 text-white'}`}>Internacionais</button>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <section aria-label="Filtros" className="mb-6 rounded-2xl border bg-white p-4 shadow-sm">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <Label>Passageiros</Label>
+                <div className="mt-1 flex flex-wrap items-end gap-3">
+                  <div><Label htmlFor="adt" className="text-xs">Adultos</Label><NumberInput id="adt" min={1} value={pax.adults} onChange={(v)=>setPax({...pax,adults:v})}/></div>
+                  <div><Label htmlFor="chd" className="text-xs">Crianças</Label><NumberInput id="chd" value={pax.children} onChange={(v)=>setPax({...pax,children:v})}/></div>
+                  <div><Label htmlFor="inf" className="text-xs">Bebês</Label><NumberInput id="inf" value={pax.infants} onChange={(v)=>setPax({...pax,infants:v})}/></div>
+                </div>
+                <div className="mt-1 text-xs text-gray-500">Total: {totalPax} passageiro(s)</div>
+              </div>
+              <div>
+                <Label>Datas</Label>
+                <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+                  <input type="date" value={dateFrom} onChange={(e)=>setDateFrom(e.target.value)} className="w-full rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+                  {tripType==='roundtrip' && (<input type="date" value={dateTo} onChange={(e)=>setDateTo(e.target.value)} className={`w-full rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 ${dateError? 'border-red-500 focus:ring-red-500':'focus:ring-indigo-500'}`}/>) }
+                </div>
+                {dateError && <div className="mt-1 text-xs text-red-600">Data de volta deve ser igual ou posterior à ida.</div>}
+              </div>
+              <div>
+                <Label htmlFor="cabin">Cabine (opcional)</Label>
+                <select id="cabin" value={cabin} onChange={(e)=>setCabin(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="economy">Econômica</option>
+                  <option value="premium">Premium Economy</option>
+                  <option value="business">Executiva</option>
+                  <option value="first">Primeira Classe</option>
+                </select>
+              </div>
+              <div className="flex items-end justify-between gap-2">
+                <Toggle id="nonstop" checked={nonStop} onChange={setNonStop} label="Somente voos diretos" />
+                <button onClick={()=>runSearch(true)} className="rounded-2xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">Aplicar filtros</button>
+              </div>
+            </div>
+          </section>
+
+          <section className="mb-6">
+            <div className="rounded-2xl border bg-white p-4 shadow-sm">
+              <h2 className="text-lg font-semibold">Melhores do mês {month ? monthLabel(month) : monthLabel(new Date().toISOString().slice(0,7))}</h2>
+              {bestOfMonth.items.length===0 && (<p className="mt-2 text-sm text-gray-600">Carregando melhores preços do mês…</p>)}
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+                {bestOfMonth.items.map(it=> (
+                  <a key={`${it.airlineCode}-${it.origin}-${it.destination}-${it.departDate}`} href={it.deepLink} target="_blank" rel="noopener" className="rounded-2xl border p-3 hover:shadow-md">
+                    <div className="text-sm text-gray-500">{it.origin} → {it.destination}</div>
+                    <div className="mt-1 text-base font-semibold">{formatMiles(it.milesPerPax)} / pax</div>
+                    <div className="text-xs text-gray-600">{formatDate(it.departDate)}{it.returnDate?` — ${formatDate(it.returnDate)}`:''}</div>
+                  </a>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          { /* Nacionais */ }
+          {flightScope!=='international' && (
+            <section className="mb-6">
+              <SectionHeader title="Nacionais" count={nationals.length} sort={sortNat} onSortChange={setSortNat}/>
+              <div className="grid grid-cols-1 gap-3">
+                {nationals.map(it=> <ResultCard key={`${it.airlineCode}-${it.origin}-${it.destination}-${it.departDate}-${it.returnDate}`} item={it}/>) }
+                {loading && Array.from({length:3}).map((_,i)=> <SkeletonCard key={`nat-skel-${i}`}/>) }
+                {nationals.length===0 && !loading && (<EmptyState onClearDates={()=>{ setDateFrom(''); setDateTo(''); }}/>)}}
+              </div>
+            </section>
+          )}
+
+          { /* Internacionais */ }
+          {flightScope!=='national' && (
+            <section className="mb-6">
+              <SectionHeader title="Internacionais" count={internationals.length} sort={sortInt} onSortChange={setSortInt}/>
+              <div className="grid grid-cols-1 gap-3">
+                {internationals.map(it=> <ResultCard key={`${it.airlineCode}-${it.origin}-${it.destination}-${it.departDate}-${it.returnDate}`} item={it}/>) }
+                {loading && Array.from({length:3}).map((_,i)=> <SkeletonCard key={`int-skel-${i}`}/>) }
+                {internationals.length===0 && !loading && (<EmptyState onClearDates={()=>{ setDateFrom(''); setDateTo(''); }}/>)}}
+              </div>
+            </section>
+          )}
+
+          <div className="mt-6 flex items-center justify-center">
+            {results.length < total && (
+              <button onClick={()=>runSearch(false)} className="rounded-2xl border px-5 py-2 text-sm font-semibold hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">Carregar mais resultados</button>
+            )}
+          </div>
+
+          <footer className="mt-10 border-t pt-4 text-center text-xs text-gray-500">© <span id="year"></span> Cibas das Milhagens · Demo de emissão com milhas · Os links abrem nos sites das cias.</footer>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App/>);
+    document.getElementById('year').textContent = new Date().getFullYear();
+  </script>
+</body>
+</html>
